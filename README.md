@@ -17,9 +17,15 @@ no build step).
 
 ```sh
 node main.ts
+node main.ts --self-test
 echo '{"size":3,"ceiling":20,"capacityLeft":12,"seat":0,"orderIndex":14}' | node main.ts
 echo '[{"size":1,"ceiling":8,"capacityLeft":24},{"size":5,"ceiling":15,"capacityLeft":24}]' | node main.ts
 ```
+
+`--self-test` exhaustively checks every state in the brief's ranges
+(size 1–5, ceiling 8–28, capacity 0–24, both seats, all 30 order
+positions): a bid is `null` exactly when no valid bid exists, otherwise
+it is above cost, at or below the ceiling, and deterministic.
 
 With no stdin it prints a small deterministic demo. With JSON on stdin
 (a single state, an array of states, or `{"orders":[...]}`) it prints the
