@@ -9,14 +9,22 @@
 // - The lowest valid bid wins; equal bids use fixed seat priority.
 // - The same orders are played twice with seats swapped.
 //
-// Strategy note (v1): bid the lowest legal price, floor = 3*size + 1,
-// whenever a valid bid exists, and pass (null) only when none exists.
-// In a lowest-bid-wins duel any higher bid can only turn a win into a
-// loss (or a tie broken by seat), while floor still earns a strictly
-// positive margin of exactly 1 point over cost if it wins. Passing
-// voluntarily would forfeit that positive margin for no benefit, since
-// unspent capacity is worth nothing at the end of the duel. The choice
-// is a pure function of the inputs: no randomness, no clock, no state.
+// Strategy note: bid whenever a valid bid exists, and pass (null) only
+// when none exists. The lowest legal bid is floor = 3*size + 1, which
+// still earns a strictly positive margin over cost if it wins. Because
+// the lowest valid bid wins, the bid stays at or near the floor: a small
+// deterministic scarcity shade of at most +2 is added only when the
+// remaining capacity is tight relative to the orders still to come (so
+// losing this order preserves scarce capacity for later ones) and the
+// ceiling leaves ample headroom above the floor. When capacity is
+// plentiful relative to the orders left, or on the last order, the bid
+// is exactly the floor, maximising the chance to convert capacity that
+// would otherwise expire worthless. Passing voluntarily would forfeit a
+// positive margin for no benefit. Seat is deliberately ignored: equal
+// bids are broken by fixed seat priority and the duel is replayed with
+// seats swapped, so a seat-dependent shade would only add variance.
+// The choice is a pure function of the inputs: no randomness, no clock,
+// no hidden state.
 
 export interface BidState {
   size?: number;
@@ -33,6 +41,47 @@ export const ORDERS_PER_DUEL = 30;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * Deterministic scarcity shade: 0, 1 or 2 points above the floor.
+ *
+ * `capacityPerOrder` is the remaining capacity divided by the orders
+ * still to come (including this one). At 2+ units per remaining order
+ * capacity is plentiful, so bid the floor and win. Below that, capacity
+ * is the binding resource and losing an order is cheap (the capacity
+ * can serve a later order), so shade up a little for extra margin --
+ * but only when the ceiling is far above the floor, i.e. the order is
+ * valuable enough that a near-floor bid is still very competitive.
+ */
+export function scarcityShade(
+  floor: number,
+  ceiling: number,
+  capacityLeft: number,
+  ordersLeft: number,
+): number {
+  if (ordersLeft <= 1) return 0;
+  const headroom = ceiling - floor;
+  if (headroom < 6) return 0;
+  const capacityPerOrder = capacityLeft / ordersLeft;
+  if (capacityPerOrder >= 2) return 0;
+  if (capacityPerOrder < 0.6 && headroom >= 12) return 2;
+  if (capacityPerOrder < 1.25) return 1;
+  return 0;
+}
+
+function resolveOrdersLeft(state: BidState): number {
+  if (isFiniteNumber(state.ordersLeft)) {
+    return Math.max(1, Math.floor(state.ordersLeft));
+  }
+  if (isFiniteNumber(state.orderIndex)) {
+    const index = Math.floor(state.orderIndex);
+    if (index >= 0 && index < ORDERS_PER_DUEL) return ORDERS_PER_DUEL - index;
+    if (index >= ORDERS_PER_DUEL) return 1;
+  }
+  // Unknown position in the duel: assume the opening, the most
+  // capacity-scarce point, which keeps any shade at its modest cap.
+  return ORDERS_PER_DUEL;
 }
 
 /**
@@ -55,7 +104,8 @@ export function chooseBid(state: BidState): number | null {
   if (units > left) return null;
   const floor = COST_PER_UNIT * units + 1;
   if (floor > cap) return null;
-  return floor;
+  const shade = scarcityShade(floor, cap, left, resolveOrdersLeft(state));
+  return Math.min(cap, floor + shade);
 }
 
 export const bid = chooseBid;
